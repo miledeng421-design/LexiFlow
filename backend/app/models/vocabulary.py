@@ -25,7 +25,7 @@ class Vocabulary(Base):
 
     # Example sentence
     example = Column(Text, nullable=True)
-        # Vocabulary learning status
+    # Vocabulary learning status
     # Default status: unfamiliar
     status = Column(
         String(20),
