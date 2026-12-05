@@ -1,7 +1,6 @@
-
 # LexiFlow - Bilingual Vocabulary Learning Platform
 
-LexiFlow is a bilingual vocabulary learning web application designed to help users translate words between English and Chinese, build a personal vocabulary notebook, and manage their vocabulary learning progress.
+LexiFlow is a bilingual vocabulary learning web application designed to help users translate words and text between English and Chinese, build a personal vocabulary notebook, and manage their vocabulary learning progress.
 
 The application combines a React frontend, a FastAPI backend, and a PostgreSQL database.
 
@@ -40,6 +39,7 @@ The application combines a React frontend, a FastAPI backend, and a PostgreSQL d
 | Data Validation | Pydantic |
 | Translation | MyMemory Translation API |
 | Dictionary | Free Dictionary API |
+| Testing | Pytest, FastAPI TestClient |
 | Version Control | Git, GitHub |
 
 ## System Architecture
@@ -97,9 +97,16 @@ LexiFlow/
 │   │   ├── database.py
 │   │   └── main.py
 │   │
+│   ├── tests/
+│   │   ├── conftest.py
+│   │   ├── test_translation.py
+│   │   ├── test_translation_service.py
+│   │   └── test_vocabulary.py
+│   │
 │   ├── create_tables.py
 │   ├── test_db.py
-│   └── requirements.txt
+│   ├── requirements.txt
+│   └── requirements-dev.txt
 │
 ├── frontend/
 │   ├── public/
@@ -157,10 +164,16 @@ Windows PowerShell:
 .\venv\Scripts\Activate.ps1
 ```
 
-Install dependencies:
+Install the project dependencies:
 
 ```bash
 pip install -r requirements.txt
+```
+
+For development and testing, install the additional development dependencies:
+
+```bash
+pip install -r requirements-dev.txt
 ```
 
 ### 3. Configure Environment Variables
@@ -238,29 +251,56 @@ http://localhost:5173
 
 ## Testing
 
-The first version has undergone manual system testing, covering:
+LexiFlow includes both manual system testing and automated backend testing.
+
+### 1. Manual System Testing
+
+Six manual system testing scenarios were completed successfully:
 
 - English-to-Chinese translation.
 - Chinese-to-English translation.
 - Vocabulary pronunciation.
 - Duplicate vocabulary prevention.
-- Vocabulary status management.
-- Vocabulary filtering.
-- Delete confirmation.
-- Statistics updates.
-- Data persistence after browser refresh.
+- Vocabulary status management and filtering.
+- Delete confirmation and data persistence after browser refresh.
 
-All six manual system testing scenarios passed during development.
+### 2. Automated Backend Testing
+
+The backend uses **Pytest** and **FastAPI TestClient** for automated testing.
+
+The test suite covers:
+
+- Translation API functionality and error handling.
+- Language detection and English word validation.
+- Translation service response handling.
+- Dictionary lookup and fallback behavior.
+- Vocabulary creation, retrieval, filtering, updating, and deletion.
+- Duplicate prevention and invalid input handling.
+
+Tests use an independent in-memory SQLite database to isolate vocabulary API tests from the PostgreSQL development database. External translation and dictionary requests are mocked where appropriate.
+
+**Latest test result: 40 passed, 0 failed.**
+
+Run all backend tests from the `backend` directory:
+
+```bash
+pytest -v
+```
+
+Run a specific test file:
+
+```bash
+pytest tests/test_translation.py -v
+```
 
 ## Future Improvements
 
 Potential improvements for future versions include:
 
-- Automated backend testing with Pytest.
-- Improved translation and dictionary data coverage.
 - Responsive UI improvements.
 - Vocabulary learning exercises.
 - Spaced repetition learning.
+- Improved translation and dictionary data coverage.
 - Deployment to a cloud hosting platform.
 
 ## Author
