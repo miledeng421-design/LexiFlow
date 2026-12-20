@@ -81,7 +81,7 @@ export function ImportExportBar({ onImported, onError }: ImportExportBarProps) {
           type="button"
           onClick={() => handleExport('csv')}
           disabled={busy}
-          className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 transition hover:bg-slate-50 disabled:opacity-50"
+          className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 transition hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
         >
           Export CSV
         </button>
@@ -90,7 +90,7 @@ export function ImportExportBar({ onImported, onError }: ImportExportBarProps) {
           type="button"
           onClick={() => handleExport('json')}
           disabled={busy}
-          className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 transition hover:bg-slate-50 disabled:opacity-50"
+          className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 transition hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
         >
           Export JSON
         </button>
@@ -99,7 +99,7 @@ export function ImportExportBar({ onImported, onError }: ImportExportBarProps) {
           type="button"
           onClick={() => fileInputRef.current?.click()}
           disabled={busy}
-          className="rounded-lg border border-blue-200 bg-blue-50 px-3 py-1.5 text-xs font-medium text-blue-700 transition hover:bg-blue-100 disabled:opacity-50"
+          className="rounded-lg border border-blue-200 bg-blue-50 px-3 py-1.5 text-xs font-medium text-blue-700 transition hover:bg-blue-100 disabled:opacity-50 dark:border-blue-800 dark:bg-blue-950/60 dark:text-blue-300 dark:hover:bg-blue-900/60"
         >
           {busy ? 'Working...' : 'Import CSV / JSON'}
         </button>

@@ -1,10 +1,12 @@
 import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
+import { useI18n } from '../contexts/appContexts.ts'
 import type {
   Vocabulary,
   VocabularyStatus,
   VocabularyUpdatePayload,
 } from '../types/vocabulary.ts'
+import { parseTagsInput } from '../utils/format.ts'
 
 interface EditWordModalProps {
   item: Vocabulary
@@ -21,6 +23,7 @@ export function EditWordModal({
   onSave,
   onClose,
 }: EditWordModalProps) {
+  const { t } = useI18n()
   const [word, setWord] = useState(item.word)
   const [translation, setTranslation] = useState(item.translation)
   const [partOfSpeech, setPartOfSpeech] = useState(item.part_of_speech || '')
@@ -30,6 +33,7 @@ export function EditWordModal({
     item.example_translation || '',
   )
   const [notes, setNotes] = useState(item.notes || '')
+  const [tagsInput, setTagsInput] = useState((item.tags || []).join(', '))
   const [status, setStatus] = useState<VocabularyStatus>(item.status)
 
   useEffect(() => {
@@ -55,27 +59,34 @@ export function EditWordModal({
       example: example.trim() || null,
       example_translation: exampleTranslation.trim() || null,
       notes: notes.trim() || null,
+      tags: parseTagsInput(tagsInput),
       status,
     })
   }
 
+  const inputClass =
+    'w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:focus:ring-blue-900'
+
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4 backdrop-blur-[1px]"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-[1px]"
       role="dialog"
       aria-modal="true"
       aria-labelledby="edit-word-title"
     >
-      <div className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl bg-white p-6 shadow-xl">
-        <div className="flex items-center justify-between gap-4 border-b border-slate-100 pb-3">
-          <h3 id="edit-word-title" className="text-lg font-bold text-slate-900">
-            Edit Vocabulary Entry
+      <div className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl border border-slate-200 bg-white p-6 shadow-xl dark:border-slate-700 dark:bg-slate-900">
+        <div className="flex items-center justify-between gap-4 border-b border-slate-100 pb-3 dark:border-slate-800">
+          <h3
+            id="edit-word-title"
+            className="text-lg font-bold text-slate-900 dark:text-slate-100"
+          >
+            {t('editWordTitle')}
           </h3>
           <button
             type="button"
             onClick={onClose}
             disabled={isSaving}
-            className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
+            className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600 dark:hover:bg-slate-800 dark:hover:text-slate-200"
             aria-label="Close modal"
           >
             ✕
@@ -85,8 +96,8 @@ export function EditWordModal({
         <form onSubmit={handleSubmit} className="mt-4 space-y-4">
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-600">
-                Word / Phrase *
+              <label className="mb-1 block text-xs font-semibold text-slate-600 dark:text-slate-300">
+                {t('wordLabel')}
               </label>
               <input
                 type="text"
@@ -94,28 +105,28 @@ export function EditWordModal({
                 maxLength={100}
                 required
                 onChange={(e) => setWord(e.target.value)}
-                className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
+                className={inputClass}
               />
             </div>
 
             <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-600">
+              <label className="mb-1 block text-xs font-semibold text-slate-600 dark:text-slate-300">
                 Status
               </label>
               <select
                 value={status}
                 onChange={(e) => setStatus(e.target.value as VocabularyStatus)}
-                className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
+                className={inputClass}
               >
-                <option value="unfamiliar">Unfamiliar</option>
-                <option value="mastered">Mastered</option>
+                <option value="unfamiliar">{t('unfamiliar')}</option>
+                <option value="mastered">{t('mastered')}</option>
               </select>
             </div>
           </div>
 
           <div>
-            <label className="mb-1 block text-xs font-semibold text-slate-600">
-              Meaning / Translation *
+            <label className="mb-1 block text-xs font-semibold text-slate-600 dark:text-slate-300">
+              {t('translationLabel')}
             </label>
             <input
               type="text"
@@ -123,14 +134,14 @@ export function EditWordModal({
               maxLength={255}
               required
               onChange={(e) => setTranslation(e.target.value)}
-              className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
+              className={inputClass}
             />
           </div>
 
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-600">
-                Part of Speech
+              <label className="mb-1 block text-xs font-semibold text-slate-600 dark:text-slate-300">
+                {t('posLabel')}
               </label>
               <input
                 type="text"
@@ -138,13 +149,13 @@ export function EditWordModal({
                 maxLength={50}
                 onChange={(e) => setPartOfSpeech(e.target.value)}
                 placeholder="noun, verb, adjective..."
-                className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
+                className={inputClass}
               />
             </div>
 
             <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-600">
-                Phonetic
+              <label className="mb-1 block text-xs font-semibold text-slate-600 dark:text-slate-300">
+                {t('phoneticLabel')}
               </label>
               <input
                 type="text"
@@ -152,69 +163,82 @@ export function EditWordModal({
                 maxLength={100}
                 onChange={(e) => setPhonetic(e.target.value)}
                 placeholder="/rɪˈzɪliənt/"
-                className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
+                className={inputClass}
               />
             </div>
           </div>
 
           <div>
-            <label className="mb-1 block text-xs font-semibold text-slate-600">
-              Example Sentence
+            <label className="mb-1 block text-xs font-semibold text-slate-600 dark:text-slate-300">
+              {t('tagsLabel')}
+            </label>
+            <input
+              type="text"
+              value={tagsInput}
+              onChange={(e) => setTagsInput(e.target.value)}
+              placeholder={t('tagsPlaceholder')}
+              className={inputClass}
+            />
+          </div>
+
+          <div>
+            <label className="mb-1 block text-xs font-semibold text-slate-600 dark:text-slate-300">
+              {t('exampleLabel')}
             </label>
             <textarea
               value={example}
               rows={2}
               onChange={(e) => setExample(e.target.value)}
-              className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
+              className={inputClass}
             />
           </div>
 
           <div>
-            <label className="mb-1 block text-xs font-semibold text-slate-600">
-              Example Translation
+            <label className="mb-1 block text-xs font-semibold text-slate-600 dark:text-slate-300">
+              {t('exampleTranslationLabel')}
             </label>
             <textarea
               value={exampleTranslation}
               rows={2}
               onChange={(e) => setExampleTranslation(e.target.value)}
-              className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
+              className={inputClass}
             />
           </div>
 
           <div>
-            <label className="mb-1 block text-xs font-semibold text-slate-600">
-              Personal Notes
+            <label className="mb-1 block text-xs font-semibold text-slate-600 dark:text-slate-300">
+              {t('notesLabel')}
             </label>
             <textarea
               value={notes}
               rows={2}
               onChange={(e) => setNotes(e.target.value)}
               placeholder="Memory tips, collocations, or context..."
-              className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
+              className={inputClass}
             />
           </div>
 
           {error && (
-            <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-600">
+            <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-600 dark:bg-red-950/60 dark:text-red-300">
               {error}
             </p>
           )}
 
-          <div className="flex justify-end gap-2 border-t border-slate-100 pt-4">
+          <div className="flex justify-end gap-2 border-t border-slate-100 pt-4 dark:border-slate-800">
             <button
               type="button"
               onClick={onClose}
               disabled={isSaving}
-              className="rounded-lg border border-slate-200 px-4 py-2 text-sm font-medium text-slate-600 hover:bg-slate-50"
+              className="rounded-lg border border-slate-200 px-4 py-2 text-sm font-medium text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
             >
-              Cancel
+              {t('cancel')}
             </button>
             <button
               type="submit"
               disabled={isSaving || !word.trim() || !translation.trim()}
               className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
             >
-              {isSaving ? 'Saving...' : 'Save Changes'}
+              {isSaving ? t('saving') : t('saveChanges')}
             </button>
           </div>
         </form>

@@ -43,6 +43,15 @@ export function formatNextReview(nextReviewAt: string | null): {
   }
 }
 
+export function parseTagsInput(raw: string): string[] {
+  const parts = raw
+    .replace(/，/g, ',')
+    .split(',')
+    .map((part) => part.trim().toLowerCase())
+    .filter(Boolean)
+  return Array.from(new Set(parts)).slice(0, 10)
+}
+
 export function triggerFileDownload(blob: Blob, filename: string): void {
   const url = URL.createObjectURL(blob)
   const link = document.createElement('a')

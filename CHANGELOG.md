@@ -1,4 +1,31 @@
-# LexiFlow v2 Changelog
+# LexiFlow Changelog
+
+## v3.0.0
+
+### Code Quality & Performance
+- **Single-query stats aggregation**: Replaced 5 separate `COUNT` queries in `GET /vocabulary/stats` with one aggregated SQL query.
+- **Thread-safe translation cache**: Guarded `_translation_cache` in `backend/app/services/translation.py` with `threading.Lock`.
+- **Database-aware health check**: Frontend `checkBackendHealth` now checks `/health/db` to distinguish API offline vs. database unavailable, with click-to-retry in the navbar.
+- **Zero lint warnings**: Resolved all `react(set-state-in-effect)` and `react(only-export-components)` warnings in `oxlint`.
+
+### New Features
+- **Tags & Categories**: Added `vocabulary.tags` column, `GET /vocabulary/tags`, exact tag filtering across Notebook & Review, tag badges on word cards, and CSV/JSON tag import/export.
+- **Manual Add & Batch Management**: Added `AddWordModal` for manual vocabulary entry and `POST /vocabulary/batch` for multi-select status updates, tagging, and deletion.
+- **Spelling / Dictation Mode & Enhanced Review**:
+  - Added **Dictation** practice mode with audio playback, hints, and wrong-word retry.
+  - Enhanced **Quick Quiz** with `1-4` keyboard shortcuts, reverse ZH→EN toggle, missed-word review/retry, and optional SM-2 sync toggle.
+  - Enhanced **SM-2 Flashcards** so "Again" cards re-queue at the end of the current session.
+- **Learning Analytics (`Stats` tab)**: Added `review_logs` table, `GET /vocabulary/analytics?days=7|14|30`, streak calculation (current & longest), daily activity chart, accuracy rate, mastery bar, and top tags breakdown.
+- **UX Polish**: Added Dark Mode (system-aware), EN/中文 bilingual UI toggle, persistent recent translation queries (`localStorage`), Toast notifications, and custom confirmation modal.
+
+### Testing & CI
+- Expanded backend `pytest` suite to 52 tests covering tags, batch operations, review modes, streaks, and analytics.
+- Added frontend **Vitest + Testing Library + jsdom** test suite (`npm test`).
+- Added `.github/workflows/ci.yml` for automated backend + frontend CI checks.
+
+---
+
+## v2.0.0
 
 ## Bug Fixes & Stability
 - **Fixed Chinese-to-English display & save bug**: Translation results now expose `suggested_word` (English side) and `suggested_translation` (Chinese meaning) so searching Chinese terms (e.g. `苹果`) correctly displays the Chinese meaning and saves `word: "apple", translation: "苹果"` instead of duplicating `"apple"`.

@@ -10,7 +10,7 @@ from app.database import get_engine
 app = FastAPI(
     title="LexiFlow API",
     description="Smart Bilingual Vocabulary Learning Platform",
-    version="2.0.0",
+    version="3.0.0",
 )
 
 app.add_middleware(
@@ -28,9 +28,9 @@ app.include_router(translation_router)
 @app.get("/")
 def home():
     return {
-        "message": "Welcome to LexiFlow API v2!",
+        "message": "Welcome to LexiFlow API v3!",
         "status": "Running",
-        "version": "2.0.0",
+        "version": "3.0.0",
     }
 
 
@@ -38,7 +38,7 @@ def home():
 def health_check():
     return {
         "status": "healthy",
-        "version": "2.0.0",
+        "version": "3.0.0",
     }
 
 

@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react'
 import type { KeyboardEvent } from 'react'
 import { PronounceButton } from '../components/PronounceButton.tsx'
+import { useI18n, useToast } from '../contexts/appContexts.ts'
 import {
   ApiError,
   checkVocabularyExists,
@@ -8,21 +9,51 @@ import {
   translateText,
 } from '../services/api.ts'
 import type { TranslationResult } from '../types/vocabulary.ts'
-import { getUtf8ByteLength } from '../utils/format.ts'
+import { getUtf8ByteLength, parseTagsInput } from '../utils/format.ts'
 
 const MAX_UTF8_BYTES = 450
+const RECENT_STORAGE_KEY = 'lexiflow_recent_queries'
+
+function loadRecentQueries(): string[] {
+  if (typeof window === 'undefined') {
+    return []
+  }
+  try {
+    const raw = window.localStorage.getItem(RECENT_STORAGE_KEY)
+    if (!raw) return []
+    const parsed = JSON.parse(raw)
+    if (Array.isArray(parsed)) {
+      return parsed.filter((item): item is string => typeof item === 'string').slice(0, 6)
+    }
+  } catch {
+    // Ignore storage read errors
+  }
+  return []
+}
+
+function saveRecentQueries(queries: string[]): void {
+  try {
+    window.localStorage.setItem(RECENT_STORAGE_KEY, JSON.stringify(queries))
+  } catch {
+    // Ignore storage write errors
+  }
+}
 
 interface TranslatePageProps {
   onVocabularyChanged: () => void
 }
 
 export function TranslatePage({ onVocabularyChanged }: TranslatePageProps) {
+  const { t } = useI18n()
+  const { showToast } = useToast()
+
   const [input, setInput] = useState('')
   const [includeExampleTranslation, setIncludeExampleTranslation] =
     useState(true)
+  const [tagsInput, setTagsInput] = useState('')
   const [translationResult, setTranslationResult] =
     useState<TranslationResult | null>(null)
-  const [recentQueries, setRecentQueries] = useState<string[]>([])
+  const [recentQueries, setRecentQueries] = useState<string[]>(loadRecentQueries)
 
   const [isTranslating, setIsTranslating] = useState(false)
   const [isSaving, setIsSaving] = useState(false)
@@ -56,12 +87,14 @@ export function TranslatePage({ onVocabularyChanged }: TranslatePageProps) {
 
       const data = await translateText(query, includeExampleTranslation)
       setTranslationResult(data)
-      setRecentQueries((prev) =>
-        [query, ...prev.filter((item) => item.toLowerCase() !== query.toLowerCase())].slice(
-          0,
-          6,
-        ),
-      )
+      setRecentQueries((prev) => {
+        const next = [
+          query,
+          ...prev.filter((item) => item.toLowerCase() !== query.toLowerCase()),
+        ].slice(0, 6)
+        saveRecentQueries(next)
+        return next
+      })
 
       if (data.can_save && data.suggested_word.trim()) {
         try {
@@ -111,10 +144,13 @@ export function TranslatePage({ onVocabularyChanged }: TranslatePageProps) {
         example: translationResult.example,
         example_translation: translationResult.example_translation,
         audio_url: translationResult.audio_url,
+        tags: parseTagsInput(tagsInput),
       })
 
       setAlreadySaved(true)
       setSaveSuccess(true)
+      setTagsInput('')
+      showToast(t('savedToNotebook'), 'success')
       onVocabularyChanged()
     } catch (error) {
       if (error instanceof ApiError && error.status === 409) {
@@ -134,31 +170,27 @@ export function TranslatePage({ onVocabularyChanged }: TranslatePageProps) {
   return (
     <div className="space-y-6">
       <section>
-        <h1 className="text-3xl font-bold tracking-tight text-slate-900">
-          Translate & Capture
+        <h1 className="text-3xl font-bold tracking-tight text-slate-900 dark:text-slate-100">
+          {t('translateTitle')}
         </h1>
-        <p className="mt-1.5 text-sm text-slate-500">
-          Enter English or Chinese words, phrases, or short sentences. Press{' '}
-          <kbd className="rounded border border-slate-300 bg-slate-100 px-1.5 py-0.5 text-xs font-medium text-slate-700">
-            Ctrl + Enter
-          </kbd>{' '}
-          to translate quickly.
+        <p className="mt-1.5 text-sm text-slate-500 dark:text-slate-400">
+          {t('translateSubtitle')} {t('translateShortcutHint')}
         </p>
       </section>
 
-      <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs">
+      <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs dark:border-slate-800 dark:bg-slate-900">
         <div className="flex flex-wrap items-center justify-between gap-2 pb-3">
-          <span className="text-sm font-semibold text-slate-700">
-            Input Text
+          <span className="text-sm font-semibold text-slate-700 dark:text-slate-200">
+            {t('inputText')}
           </span>
-          <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-slate-500">
+          <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
             <input
               type="checkbox"
               checked={includeExampleTranslation}
               onChange={(e) => setIncludeExampleTranslation(e.target.checked)}
-              className="rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+              className="rounded border-slate-300 text-blue-600 focus:ring-blue-500 dark:border-slate-600 dark:bg-slate-800"
             />
-            Translate example sentences
+            {t('translateExamples')}
           </label>
         </div>
 
@@ -171,14 +203,16 @@ export function TranslatePage({ onVocabularyChanged }: TranslatePageProps) {
             }
           }}
           onKeyDown={handleKeyDown}
-          placeholder="Type an English or Chinese word, phrase, or sentence (e.g. resilient, good morning, 苹果)..."
-          className="min-h-32 w-full resize-y rounded-xl border border-slate-200 p-4 text-base outline-none transition focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
+          placeholder={t('inputPlaceholder')}
+          className="min-h-32 w-full resize-y rounded-xl border border-slate-200 bg-white p-4 text-base text-slate-900 outline-none transition focus:border-blue-500 focus:ring-2 focus:ring-blue-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:focus:ring-blue-900"
         />
 
         <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
           <span
             className={
-              isOverLimit ? 'font-medium text-red-600' : 'text-slate-400'
+              isOverLimit
+                ? 'font-medium text-red-600 dark:text-red-400'
+                : 'text-slate-400 dark:text-slate-500'
             }
           >
             {byteCount} / {MAX_UTF8_BYTES} bytes
@@ -195,9 +229,9 @@ export function TranslatePage({ onVocabularyChanged }: TranslatePageProps) {
                 setAlreadySaved(false)
                 setSaveSuccess(false)
               }}
-              className="font-medium text-slate-400 hover:text-slate-700"
+              className="font-medium text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
             >
-              Clear
+              {t('clear')}
             </button>
           )}
         </div>
@@ -208,12 +242,14 @@ export function TranslatePage({ onVocabularyChanged }: TranslatePageProps) {
           disabled={!input.trim() || isOverLimit || isTranslating}
           className="mt-4 w-full rounded-xl bg-blue-600 py-3 text-sm font-semibold text-white transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
         >
-          {isTranslating ? 'Translating...' : 'Translate'}
+          {isTranslating ? t('translating') : t('translate')}
         </button>
 
         {recentQueries.length > 0 && (
           <div className="mt-4 flex flex-wrap items-center gap-2">
-            <span className="text-xs font-medium text-slate-400">Recent:</span>
+            <span className="text-xs font-medium text-slate-400 dark:text-slate-500">
+              {t('recent')}
+            </span>
             {recentQueries.map((term) => (
               <button
                 key={term}
@@ -222,7 +258,7 @@ export function TranslatePage({ onVocabularyChanged }: TranslatePageProps) {
                   setInput(term)
                   void runTranslate(term)
                 }}
-                className="rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs text-slate-600 transition hover:border-blue-200 hover:bg-blue-50 hover:text-blue-700"
+                className="rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs text-slate-600 transition hover:border-blue-200 hover:bg-blue-50 hover:text-blue-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:border-blue-800 dark:hover:bg-blue-950/60 dark:hover:text-blue-300"
               >
                 {term.length > 24 ? `${term.slice(0, 24)}…` : term}
               </button>
@@ -231,7 +267,7 @@ export function TranslatePage({ onVocabularyChanged }: TranslatePageProps) {
         )}
 
         {errorMessage && (
-          <div className="mt-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+          <div className="mt-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700 dark:border-red-900 dark:bg-red-950/60 dark:text-red-300">
             {errorMessage}
           </div>
         )}
@@ -239,12 +275,14 @@ export function TranslatePage({ onVocabularyChanged }: TranslatePageProps) {
 
       {translationResult && (
         <section
-          className={`rounded-2xl border bg-white p-6 shadow-xs transition ${
-            isInputDirty ? 'border-amber-200' : 'border-slate-200'
+          className={`rounded-2xl border bg-white p-6 shadow-xs transition dark:bg-slate-900 ${
+            isInputDirty
+              ? 'border-amber-200 dark:border-amber-800'
+              : 'border-slate-200 dark:border-slate-800'
           }`}
         >
           {isInputDirty && (
-            <p className="mb-3 rounded-lg bg-amber-50 px-3 py-1.5 text-xs text-amber-800">
+            <p className="mb-3 rounded-lg bg-amber-50 px-3 py-1.5 text-xs text-amber-800 dark:bg-amber-950/50 dark:text-amber-300">
               Showing previous result for &ldquo;{translationResult.original_text}
               &rdquo;. Click Translate to update.
             </p>
@@ -253,28 +291,28 @@ export function TranslatePage({ onVocabularyChanged }: TranslatePageProps) {
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <div className="mb-1 flex flex-wrap items-center gap-2">
-                <span className="rounded-full bg-blue-50 px-2.5 py-0.5 text-[11px] font-semibold text-blue-700">
+                <span className="rounded-full bg-blue-50 px-2.5 py-0.5 text-[11px] font-semibold text-blue-700 dark:bg-blue-950/60 dark:text-blue-300">
                   {translationResult.source_language} →{' '}
                   {translationResult.target_language}
                 </span>
                 {!translationResult.is_single_word && (
-                  <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-medium text-slate-600">
-                    Phrase / Sentence
+                  <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                    {t('phraseOrSentence')}
                   </span>
                 )}
                 {translationResult.part_of_speech && (
-                  <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-medium text-slate-600">
+                  <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-300">
                     {translationResult.part_of_speech}
                   </span>
                 )}
               </div>
 
-              <h2 className="mt-1 text-2xl font-bold text-slate-900">
+              <h2 className="mt-1 text-2xl font-bold text-slate-900 dark:text-slate-100">
                 {translationResult.suggested_word}
               </h2>
 
               {translationResult.phonetic && (
-                <p className="mt-0.5 text-sm text-slate-500">
+                <p className="mt-0.5 text-sm text-slate-500 dark:text-slate-400">
                   {translationResult.phonetic}
                 </p>
               )}
@@ -288,21 +326,21 @@ export function TranslatePage({ onVocabularyChanged }: TranslatePageProps) {
             />
           </div>
 
-          <div className="mt-5 border-t border-slate-100 pt-4">
-            <p className="text-xs font-semibold uppercase tracking-wide text-slate-400">
-              Chinese Meaning
+          <div className="mt-5 border-t border-slate-100 pt-4 dark:border-slate-800">
+            <p className="text-xs font-semibold uppercase tracking-wide text-slate-400 dark:text-slate-500">
+              {t('chineseMeaning')}
             </p>
-            <p className="mt-1.5 text-xl font-medium text-slate-800">
+            <p className="mt-1.5 text-xl font-medium text-slate-800 dark:text-slate-100">
               {translationResult.suggested_translation}
             </p>
           </div>
 
           {translationResult.definitions.length > 0 && (
             <div className="mt-4">
-              <p className="text-xs font-semibold uppercase tracking-wide text-slate-400">
-                English Definitions
+              <p className="text-xs font-semibold uppercase tracking-wide text-slate-400 dark:text-slate-500">
+                {t('englishDefinitions')}
               </p>
-              <ul className="mt-1.5 list-disc space-y-1 pl-5 text-sm text-slate-700">
+              <ul className="mt-1.5 list-disc space-y-1 pl-5 text-sm text-slate-700 dark:text-slate-300">
                 {translationResult.definitions.map((def, idx) => (
                   <li key={idx}>{def}</li>
                 ))}
@@ -312,8 +350,8 @@ export function TranslatePage({ onVocabularyChanged }: TranslatePageProps) {
 
           {translationResult.synonyms.length > 0 && (
             <div className="mt-4 flex flex-wrap items-center gap-2">
-              <span className="text-xs font-semibold uppercase tracking-wide text-slate-400">
-                Synonyms:
+              <span className="text-xs font-semibold uppercase tracking-wide text-slate-400 dark:text-slate-500">
+                {t('synonyms')}
               </span>
               {translationResult.synonyms.map((syn) => (
                 <button
@@ -323,7 +361,7 @@ export function TranslatePage({ onVocabularyChanged }: TranslatePageProps) {
                     setInput(syn)
                     void runTranslate(syn)
                   }}
-                  className="rounded-md bg-slate-100 px-2 py-0.5 text-xs text-slate-700 hover:bg-blue-50 hover:text-blue-700"
+                  className="rounded-md bg-slate-100 px-2 py-0.5 text-xs text-slate-700 hover:bg-blue-50 hover:text-blue-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-blue-950/60 dark:hover:text-blue-300"
                 >
                   {syn}
                 </button>
@@ -332,22 +370,37 @@ export function TranslatePage({ onVocabularyChanged }: TranslatePageProps) {
           )}
 
           {translationResult.example && (
-            <div className="mt-5 rounded-xl bg-slate-50 p-4">
-              <p className="text-xs font-semibold uppercase tracking-wide text-slate-400">
-                Example Sentence
+            <div className="mt-5 rounded-xl bg-slate-50 p-4 dark:bg-slate-800/70">
+              <p className="text-xs font-semibold uppercase tracking-wide text-slate-400 dark:text-slate-500">
+                {t('exampleSentence')}
               </p>
-              <p className="mt-1.5 text-sm text-slate-800">
+              <p className="mt-1.5 text-sm text-slate-800 dark:text-slate-200">
                 {translationResult.example}
               </p>
               {translationResult.example_translation && (
-                <p className="mt-1.5 text-sm text-slate-500">
+                <p className="mt-1.5 text-sm text-slate-500 dark:text-slate-400">
                   {translationResult.example_translation}
                 </p>
               )}
             </div>
           )}
 
-          <div className="mt-5">
+          <div className="mt-5 space-y-3">
+            {translationResult.can_save && !alreadySaved && (
+              <div>
+                <label className="mb-1 block text-xs font-medium text-slate-500 dark:text-slate-400">
+                  {t('tagsOptional')}
+                </label>
+                <input
+                  type="text"
+                  value={tagsInput}
+                  onChange={(e) => setTagsInput(e.target.value)}
+                  placeholder={t('tagsPlaceholder')}
+                  className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-sm text-slate-900 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:focus:ring-blue-900"
+                />
+              </div>
+            )}
+
             {translationResult.can_save ? (
               <button
                 type="button"
@@ -355,22 +408,21 @@ export function TranslatePage({ onVocabularyChanged }: TranslatePageProps) {
                 disabled={alreadySaved || isSaving}
                 className={`w-full rounded-xl py-3 text-sm font-semibold transition ${
                   alreadySaved
-                    ? 'cursor-not-allowed bg-emerald-50 text-emerald-700'
+                    ? 'cursor-not-allowed bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300'
                     : 'bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50'
                 }`}
               >
                 {alreadySaved
                   ? saveSuccess
-                    ? '✓ Saved to Notebook'
-                    : '✓ Already in Notebook'
+                    ? t('savedToNotebook')
+                    : t('alreadyInNotebook')
                   : isSaving
-                    ? 'Saving...'
-                    : '+ Add to Notebook'}
+                    ? t('saving')
+                    : t('addToNotebook')}
               </button>
             ) : (
-              <p className="rounded-xl bg-slate-100 px-4 py-3 text-center text-xs text-slate-500">
-                This text exceeds notebook length limits (100 chars English /
-                255 chars meaning) and cannot be saved as a flashcard.
+              <p className="rounded-xl bg-slate-100 px-4 py-3 text-center text-xs text-slate-500 dark:bg-slate-800 dark:text-slate-400">
+                {t('cannotSaveTooLong')}
               </p>
             )}
           </div>

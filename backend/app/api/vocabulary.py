@@ -1,18 +1,24 @@
 import math
-from datetime import datetime, timezone
+from collections import Counter
+from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import ValidationError
-from sqlalchemy import case, func, or_
+from sqlalchemy import case, func, literal, or_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.database import get_db
-from app.models.vocabulary import Vocabulary
+from app.models.vocabulary import ReviewLog, Vocabulary
 from app.schemas.vocabulary import (
+    BatchVocabularyRequest,
+    BatchVocabularyResponse,
+    DailyActivityItem,
     LanguageType,
     SortOption,
     StatusType,
+    TagCountItem,
+    VocabularyAnalyticsResponse,
     VocabularyCreate,
     VocabularyExistsResponse,
     VocabularyImportRequest,
@@ -23,6 +29,9 @@ from app.schemas.vocabulary import (
     VocabularyStatsResponse,
     VocabularyStatusUpdate,
     VocabularyUpdate,
+    normalize_tag_name,
+    storage_to_tags,
+    tags_to_storage,
 )
 from app.services.export_import import (
     parse_csv_rows,
@@ -45,6 +54,7 @@ def _build_filtered_query(
     db: Session,
     status: str | None = None,
     language: str | None = None,
+    tag: str | None = None,
     q: str | None = None,
     due_only: bool = False,
     sort: SortOption = "newest",
@@ -67,6 +77,13 @@ def _build_filtered_query(
             )
         query = query.filter(Vocabulary.language == language)
 
+    if tag and tag.strip():
+        clean_tag = normalize_tag_name(tag)
+        if clean_tag:
+            wrapped_tags = literal(",") + func.coalesce(Vocabulary.tags, "") + literal(",")
+            tag_pattern = f"%,{_escape_like(clean_tag)},%"
+            query = query.filter(wrapped_tags.like(tag_pattern, escape="\\"))
+
     if q and q.strip():
         pattern = f"%{_escape_like(q.strip())}%"
         query = query.filter(
@@ -75,6 +92,7 @@ def _build_filtered_query(
                 Vocabulary.translation.ilike(pattern, escape="\\"),
                 Vocabulary.example.ilike(pattern, escape="\\"),
                 Vocabulary.notes.ilike(pattern, escape="\\"),
+                Vocabulary.tags.ilike(pattern, escape="\\"),
             )
         )
 
@@ -106,49 +124,162 @@ def _build_filtered_query(
     return query
 
 
+def _fetch_aggregated_stats(db: Session) -> VocabularyStatsResponse:
+    """Compute all vocabulary statistics in a single aggregated SQL query."""
+    now = datetime.now(timezone.utc)
+    row = (
+        db.query(
+            func.count(Vocabulary.id).label("total"),
+            func.coalesce(
+                func.sum(case((Vocabulary.status == "unfamiliar", 1), else_=0)), 0
+            ).label("unfamiliar"),
+            func.coalesce(
+                func.sum(case((Vocabulary.status == "mastered", 1), else_=0)), 0
+            ).label("mastered"),
+            func.coalesce(
+                func.sum(
+                    case(
+                        (
+                            or_(
+                                Vocabulary.next_review_at.is_(None),
+                                Vocabulary.next_review_at <= now,
+                            ),
+                            1,
+                        ),
+                        else_=0,
+                    )
+                ),
+                0,
+            ).label("due_for_review"),
+            func.coalesce(
+                func.sum(case((Vocabulary.review_count > 0, 1), else_=0)), 0
+            ).label("reviewed_count"),
+        )
+        .one()
+    )
+
+    return VocabularyStatsResponse(
+        total=int(row.total or 0),
+        unfamiliar=int(row.unfamiliar or 0),
+        mastered=int(row.mastered or 0),
+        due_for_review=int(row.due_for_review or 0),
+        reviewed_count=int(row.reviewed_count or 0),
+    )
+
+
+def _compute_tag_counts(db: Session) -> list[TagCountItem]:
+    counter: Counter[str] = Counter()
+    rows = db.query(Vocabulary.tags).filter(Vocabulary.tags.isnot(None)).all()
+    for (raw_tags,) in rows:
+        for tag in storage_to_tags(raw_tags):
+            counter[tag] += 1
+    return [
+        TagCountItem(tag=tag, count=count)
+        for tag, count in sorted(counter.items(), key=lambda pair: (-pair[1], pair[0]))
+    ]
+
+
+def _compute_streaks(active_dates: set[datetime.date], today: datetime.date) -> tuple[int, int]:
+    if not active_dates:
+        return 0, 0
+
+    sorted_dates = sorted(active_dates)
+    longest = 1
+    run = 1
+    for i in range(1, len(sorted_dates)):
+        if (sorted_dates[i] - sorted_dates[i - 1]).days == 1:
+            run += 1
+            if run > longest:
+                longest = run
+        else:
+            run = 1
+
+    # Current streak counts consecutive days ending today or yesterday
+    anchor = today if today in active_dates else (today - timedelta(days=1))
+    current = 0
+    cursor = anchor
+    while cursor in active_dates:
+        current += 1
+        cursor -= timedelta(days=1)
+
+    return current, longest
+
+
 # ---------- Static routes MUST come before /{word_id} ----------
 
 
 @router.get("/stats", response_model=VocabularyStatsResponse)
 def get_vocabulary_stats(db: Session = Depends(get_db)):
+    return _fetch_aggregated_stats(db)
+
+
+@router.get("/tags", response_model=list[TagCountItem])
+def get_vocabulary_tags(db: Session = Depends(get_db)):
+    return _compute_tag_counts(db)
+
+
+@router.get("/analytics", response_model=VocabularyAnalyticsResponse)
+def get_vocabulary_analytics(
+    days: int = Query(default=14, ge=7, le=90),
+    db: Session = Depends(get_db),
+):
+    stats = _fetch_aggregated_stats(db)
+    top_tags = _compute_tag_counts(db)[:8]
+
     now = datetime.now(timezone.utc)
-    total = db.query(func.count(Vocabulary.id)).scalar() or 0
-    unfamiliar = (
-        db.query(func.count(Vocabulary.id))
-        .filter(Vocabulary.status == "unfamiliar")
-        .scalar()
-        or 0
-    )
-    mastered = (
-        db.query(func.count(Vocabulary.id))
-        .filter(Vocabulary.status == "mastered")
-        .scalar()
-        or 0
-    )
-    due_for_review = (
-        db.query(func.count(Vocabulary.id))
-        .filter(
-            or_(
-                Vocabulary.next_review_at.is_(None),
-                Vocabulary.next_review_at <= now,
+    today = now.date()
+
+    logs = db.query(ReviewLog.reviewed_at, ReviewLog.is_correct).all()
+
+    total_reviews = len(logs)
+    total_correct = 0
+    daily_reviews: Counter[str] = Counter()
+    daily_correct: Counter[str] = Counter()
+    active_dates = set()
+
+    for reviewed_at, is_correct in logs:
+        if reviewed_at is None:
+            continue
+        if reviewed_at.tzinfo is not None:
+            log_date = reviewed_at.astimezone(timezone.utc).date()
+        else:
+            log_date = reviewed_at.date()
+        date_str = log_date.isoformat()
+        active_dates.add(log_date)
+        daily_reviews[date_str] += 1
+        if is_correct:
+            total_correct += 1
+            daily_correct[date_str] += 1
+
+    current_streak, longest_streak = _compute_streaks(active_dates, today)
+    today_str = today.isoformat()
+    today_reviews = daily_reviews.get(today_str, 0)
+    accuracy_rate = round((total_correct / total_reviews) * 100, 1) if total_reviews > 0 else 0.0
+
+    daily_activity: list[DailyActivityItem] = []
+    start_date = today - timedelta(days=days - 1)
+    for offset in range(days):
+        d = (start_date + timedelta(days=offset)).isoformat()
+        daily_activity.append(
+            DailyActivityItem(
+                date=d,
+                reviews=daily_reviews.get(d, 0),
+                correct=daily_correct.get(d, 0),
             )
         )
-        .scalar()
-        or 0
-    )
-    reviewed_count = (
-        db.query(func.count(Vocabulary.id))
-        .filter(Vocabulary.review_count > 0)
-        .scalar()
-        or 0
-    )
 
-    return VocabularyStatsResponse(
-        total=total,
-        unfamiliar=unfamiliar,
-        mastered=mastered,
-        due_for_review=due_for_review,
-        reviewed_count=reviewed_count,
+    return VocabularyAnalyticsResponse(
+        current_streak=current_streak,
+        longest_streak=longest_streak,
+        total_reviews=total_reviews,
+        today_reviews=today_reviews,
+        accuracy_rate=accuracy_rate,
+        daily_activity=daily_activity,
+        total_words=stats.total,
+        mastered_words=stats.mastered,
+        unfamiliar_words=stats.unfamiliar,
+        due_words=stats.due_for_review,
+        top_tags=top_tags,
     )
 
 
@@ -182,6 +313,7 @@ def check_vocabulary_exists(
 def get_vocabularies_paginated(
     status: str | None = None,
     language: str | None = None,
+    tag: str | None = None,
     q: str | None = None,
     due_only: bool = False,
     sort: SortOption = "newest",
@@ -193,6 +325,7 @@ def get_vocabularies_paginated(
         db=db,
         status=status,
         language=language,
+        tag=tag,
         q=q,
         due_only=due_only,
         sort=sort,
@@ -215,10 +348,54 @@ def get_vocabularies_paginated(
 @router.get("/review/due", response_model=list[VocabularyResponse])
 def get_due_vocabularies(
     limit: int = Query(default=20, ge=1, le=100),
+    tag: str | None = None,
     db: Session = Depends(get_db),
 ):
-    query = _build_filtered_query(db=db, due_only=True, sort="due")
+    query = _build_filtered_query(db=db, tag=tag, due_only=True, sort="due")
     return query.limit(limit).all()
+
+
+@router.post("/batch", response_model=BatchVocabularyResponse)
+def batch_update_vocabularies(
+    payload: BatchVocabularyRequest,
+    db: Session = Depends(get_db),
+):
+    unique_ids = list(dict.fromkeys(payload.ids))
+    records = db.query(Vocabulary).filter(Vocabulary.id.in_(unique_ids)).all()
+    if not records:
+        return BatchVocabularyResponse(affected=0, action=payload.action)
+
+    affected = len(records)
+
+    if payload.action == "delete":
+        record_ids = [r.id for r in records]
+        db.query(ReviewLog).filter(ReviewLog.vocabulary_id.in_(record_ids)).delete(
+            synchronize_session=False
+        )
+        db.query(Vocabulary).filter(Vocabulary.id.in_(record_ids)).delete(
+            synchronize_session=False
+        )
+    elif payload.action == "mark_mastered":
+        for record in records:
+            record.status = "mastered"
+    elif payload.action == "mark_unfamiliar":
+        for record in records:
+            record.status = "unfamiliar"
+    elif payload.action == "add_tag" and payload.tag:
+        for record in records:
+            current = storage_to_tags(record.tags)
+            if payload.tag not in current and len(current) < 10:
+                current.append(payload.tag)
+                record.tags = tags_to_storage(current)
+    elif payload.action == "remove_tag" and payload.tag:
+        for record in records:
+            current = storage_to_tags(record.tags)
+            if payload.tag in current:
+                current = [t for t in current if t != payload.tag]
+                record.tags = tags_to_storage(current)
+
+    db.commit()
+    return BatchVocabularyResponse(affected=affected, action=payload.action)
 
 
 @router.get("/export")
@@ -289,6 +466,7 @@ def import_vocabularies(
             "example_translation": raw_row.get("example_translation"),
             "audio_url": raw_row.get("audio_url"),
             "notes": raw_row.get("notes"),
+            "tags": raw_row.get("tags"),
         }
 
         try:
@@ -307,7 +485,9 @@ def import_vocabularies(
             "mastered" if raw_row.get("status") == "mastered" else "unfamiliar"
         )
 
-        record = Vocabulary(**validated.model_dump(), status=status_val)
+        data_dict = validated.model_dump()
+        data_dict["tags"] = tags_to_storage(validated.tags)
+        record = Vocabulary(**data_dict, status=status_val)
         db.add(record)
         existing_keys.add(key)
         imported += 1
@@ -351,7 +531,9 @@ def create_vocabulary(
             detail="This vocabulary word already exists.",
         )
 
-    new_word = Vocabulary(**vocabulary.model_dump())
+    data_dict = vocabulary.model_dump()
+    data_dict["tags"] = tags_to_storage(vocabulary.tags)
+    new_word = Vocabulary(**data_dict)
 
     try:
         db.add(new_word)
@@ -371,6 +553,7 @@ def create_vocabulary(
 def get_vocabularies(
     status: str | None = None,
     language: str | None = None,
+    tag: str | None = None,
     q: str | None = None,
     due_only: bool = False,
     sort: SortOption = "newest",
@@ -382,6 +565,7 @@ def get_vocabularies(
         db=db,
         status=status,
         language=language,
+        tag=tag,
         q=q,
         due_only=due_only,
         sort=sort,
@@ -439,6 +623,9 @@ def update_vocabulary(
             detail="Another vocabulary entry with this word and language already exists.",
         )
 
+    if "tags" in update_data:
+        update_data["tags"] = tags_to_storage(update_data["tags"])
+
     for field, value in update_data.items():
         setattr(vocabulary, field, value)
 
@@ -490,22 +677,30 @@ def review_vocabulary(
             detail="Vocabulary word not found",
         )
 
-    sm2 = calculate_sm2(
+    if review_data.update_schedule:
+        sm2 = calculate_sm2(
+            quality=review_data.quality,
+            review_count=vocabulary.review_count or 0,
+            review_interval=vocabulary.review_interval or 0,
+            ease_factor=vocabulary.ease_factor or 2.5,
+            lapses=vocabulary.lapses or 0,
+            current_status=vocabulary.status,
+        )
+
+        vocabulary.review_count = sm2.review_count
+        vocabulary.review_interval = sm2.review_interval
+        vocabulary.ease_factor = sm2.ease_factor
+        vocabulary.lapses = sm2.lapses
+        vocabulary.next_review_at = sm2.next_review_at
+        vocabulary.status = sm2.status
+
+    log_entry = ReviewLog(
+        vocabulary_id=vocabulary.id,
+        mode=review_data.mode,
         quality=review_data.quality,
-        review_count=vocabulary.review_count or 0,
-        review_interval=vocabulary.review_interval or 0,
-        ease_factor=vocabulary.ease_factor or 2.5,
-        lapses=vocabulary.lapses or 0,
-        current_status=vocabulary.status,
+        is_correct=review_data.quality >= 3,
     )
-
-    vocabulary.review_count = sm2.review_count
-    vocabulary.review_interval = sm2.review_interval
-    vocabulary.ease_factor = sm2.ease_factor
-    vocabulary.lapses = sm2.lapses
-    vocabulary.next_review_at = sm2.next_review_at
-    vocabulary.status = sm2.status
-
+    db.add(log_entry)
     db.commit()
     db.refresh(vocabulary)
 
@@ -525,6 +720,9 @@ def delete_vocabulary(
             detail="Vocabulary word not found",
         )
 
+    db.query(ReviewLog).filter(ReviewLog.vocabulary_id == word_id).delete(
+        synchronize_session=False
+    )
     db.delete(vocabulary)
     db.commit()
 

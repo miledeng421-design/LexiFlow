@@ -1,5 +1,5 @@
 """
-Idempotent schema migration script for upgrading a LexiFlow v1 database to v2.
+Idempotent schema migration script for upgrading a LexiFlow v1/v2 database to v3.
 Preserves all existing vocabulary records.
 
 Usage (from backend/):
@@ -9,7 +9,7 @@ Usage (from backend/):
 from sqlalchemy import inspect, text
 
 from app.database import Base, get_engine
-from app.models.vocabulary import Vocabulary  # noqa: F401
+from app.models.vocabulary import ReviewLog, Vocabulary  # noqa: F401
 
 
 def migrate() -> None:
@@ -30,6 +30,7 @@ def migrate() -> None:
         ("example_translation", "ALTER TABLE vocabulary ADD COLUMN example_translation TEXT"),
         ("audio_url", "ALTER TABLE vocabulary ADD COLUMN audio_url VARCHAR(500)"),
         ("notes", "ALTER TABLE vocabulary ADD COLUMN notes TEXT"),
+        ("tags", "ALTER TABLE vocabulary ADD COLUMN tags VARCHAR(500)"),
         (
             "review_count",
             "ALTER TABLE vocabulary ADD COLUMN review_count INTEGER NOT NULL DEFAULT 0",
@@ -121,6 +122,12 @@ def migrate() -> None:
                 )
             )
             print("Ensured unique index: uq_vocabulary_lower_word_language")
+
+    # Ensure review_logs table exists for v3 learning analytics & streaks
+    inspector = inspect(engine)
+    if "review_logs" not in inspector.get_table_names():
+        ReviewLog.__table__.create(bind=engine)
+        print("Created table: review_logs")
 
     print("Migration finished successfully!")
 

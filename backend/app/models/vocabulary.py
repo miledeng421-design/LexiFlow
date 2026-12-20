@@ -1,7 +1,9 @@
 from sqlalchemy import (
+    Boolean,
     Column,
     DateTime,
     Float,
+    ForeignKey,
     Index,
     Integer,
     String,
@@ -44,6 +46,9 @@ class Vocabulary(Base):
 
     # Optional personal study notes
     notes = Column(Text, nullable=True)
+
+    # Comma-separated normalized tags (e.g., "ielts,work")
+    tags = Column(String(500), nullable=True)
 
     # Vocabulary learning status: unfamiliar or mastered
     status = Column(
@@ -96,6 +101,37 @@ class Vocabulary(Base):
         server_default=func.now(),
         onupdate=func.now(),
         nullable=False,
+    )
+
+
+class ReviewLog(Base):
+    __tablename__ = "review_logs"
+
+    id = Column(Integer, primary_key=True, index=True)
+    vocabulary_id = Column(
+        Integer,
+        ForeignKey("vocabulary.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    mode = Column(
+        String(20),
+        nullable=False,
+        default="flashcard",
+        server_default="flashcard",
+    )
+    quality = Column(Integer, nullable=False)
+    is_correct = Column(
+        Boolean,
+        nullable=False,
+        default=True,
+        server_default="true",
+    )
+    reviewed_at = Column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        nullable=False,
+        index=True,
     )
 
 

@@ -1,22 +1,29 @@
-# LexiFlow v2 — Bilingual Vocabulary Learning Platform
+# LexiFlow v3 — Bilingual Vocabulary Learning Platform
 
 LexiFlow is a bilingual (English ↔ Chinese) vocabulary learning web application built with **React 19 + TypeScript + Tailwind CSS v4**, **FastAPI + SQLAlchemy + Pydantic v2**, and **PostgreSQL**.
 
-## What's New in v2
-- Accurate EN↔ZH translation mapping & phrase/sentence saving (no more swapped Chinese meaning or `null` crashes)
-- Rich vocabulary cards with persisted phonetics, example translations, dictionary audio URLs, and personal notes
-- Server-side search, sorting, filtering, pagination, and inline editing
-- **SM-2 Spaced Repetition Flashcards** (3D flip, reverse ZH→EN toggle, keyboard shortcuts) and **Quick Quiz** mode
-- **CSV / JSON Export & Import** (UTF-8 BOM Excel-compatible CSV with formula-injection protection)
-- Zero new required runtime packages in `requirements.txt` or `package.json`
+## What's New in v3.0.0
+- **Tags & Categories**: Organize vocabulary with normalized `#tags` (create, edit, filter, CSV/JSON round-trip, and review by tag)
+- **Manual Entry & Batch Actions**: Add words manually via modal and multi-select words to batch mark mastered/unfamiliar, add tags, or delete
+- **Spelling / Dictation Mode & Upgraded Review**:
+  - New **Dictation** practice mode with pronunciation playback, first-letter hints, and missed-word retry
+  - Upgraded **Quick Quiz** with reverse ZH→EN toggle, `1-4` keyboard shortcuts, optional SM-2 schedule sync, and missed-word retry
+  - **SM-2 Flashcards** now re-queue "Again" cards at the end of the current session
+- **Learning Analytics Dashboard (`Stats` tab)**: Persistent `review_logs` tracking daily study streaks (current & longest), 7/14/30-day review activity bar chart, overall accuracy rate, mastery progress, and top tags
+- **Dark Mode, Bilingual UI (EN / 中文) & Toast Notifications**: System-aware light/dark theme and browser-locale-aware EN/ZH interface persisted to `localStorage`, plus custom confirmation dialogs
+- **Performance & Engineering Upgrades**:
+  - Single aggregated SQL query for `/vocabulary/stats`
+  - Thread-safe translation LRU cache (`threading.Lock`)
+  - Frontend `/health/db` status monitoring with click-to-retry
+  - Zero `oxlint` warnings, **Vitest + Testing Library** frontend test suite, and **GitHub Actions CI**
 
-## Upgrading from v1 (Preserving Existing Data)
-1. Copy the updated files into your project directory (keep your existing `backend/.env`, `backend/venv`, and `frontend/node_modules`).
-2. From `backend/`, activate your virtual environment and run the idempotent migration script:
+## Upgrading from v1 / v2 (Preserving Existing Data)
+1. Pull or copy the updated files (keep your existing `backend/.env`, `backend/venv`, and `frontend/node_modules`).
+2. From `backend/`, run the idempotent migration script:
    ```bash
    python migrate_db.py
    ```
-   This adds the new columns (`phonetic`, `example_translation`, `audio_url`, `notes`, SM-2 fields, `updated_at`) and the unique functional index `uq_vocabulary_lower_word_language` without deleting existing rows.
+   This adds `vocabulary.tags` and creates the `review_logs` table without modifying or deleting existing rows.
 
 ## Fresh Local Setup
 ### 1. Backend
@@ -47,16 +54,16 @@ Optional: copy `frontend/.env.example` to `frontend/.env` to customize `VITE_API
 Double-click `start_lexiflow.bat` (supports both `backend\venv` and `backend\.venv`).
 
 ## Verification Commands
-Run these locally after replacing files:
 ```bash
 # Backend tests (no .env required)
 cd backend
 pytest -v
 
-# Frontend type check, production build & lint
+# Frontend tests, lint, type-check & production build
 cd frontend
+npm test
 npm run lint
 npm run build
 ```
 
-See `CHANGELOG.md` and `docs/API_REFERENCE.md` for full details.
+See `CHANGELOG.md` for full release history.

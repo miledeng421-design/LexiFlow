@@ -1,5 +1,6 @@
 import json
 import re
+import threading
 import time
 from collections import OrderedDict
 from html import unescape
@@ -18,6 +19,7 @@ DICTIONARY_URL = "https://api.dictionaryapi.dev/api/v2/entries/en/"
 
 CACHE_MAX_SIZE = 200
 CACHE_TTL_SECONDS = 600
+_cache_lock = threading.Lock()
 _translation_cache: OrderedDict[tuple[str, bool], tuple[float, dict]] = OrderedDict()
 
 
@@ -35,7 +37,8 @@ class TranslationUpstreamError(TranslationServiceError):
 
 def clear_translation_cache() -> None:
     """Clear in-memory translation cache (used by tests and maintenance)."""
-    _translation_cache.clear()
+    with _cache_lock:
+        _translation_cache.clear()
 
 
 def detect_language(text: str) -> str:
@@ -74,7 +77,7 @@ def normalize_audio_url(audio_url: str | None) -> str | None:
 
 def request_json(url: str) -> dict | list:
     """Send an HTTP GET request and return decoded JSON data."""
-    request = Request(url, headers={"User-Agent": "LexiFlow/2.0"})
+    request = Request(url, headers={"User-Agent": "LexiFlow/3.0"})
 
     try:
         with urlopen(request, timeout=get_http_timeout()) as response:
@@ -234,13 +237,14 @@ def get_translation_result(
 
     cache_key = (text.lower(), bool(include_example_translation))
     now = time.monotonic()
-    cached = _translation_cache.get(cache_key)
-    if cached and (now - cached[0]) < CACHE_TTL_SECONDS:
-        _translation_cache.move_to_end(cache_key)
-        # Preserve original casing in original_text
-        result = dict(cached[1])
-        result["original_text"] = text
-        return result
+    with _cache_lock:
+        cached = _translation_cache.get(cache_key)
+        if cached and (now - cached[0]) < CACHE_TTL_SECONDS:
+            _translation_cache.move_to_end(cache_key)
+            # Preserve original casing in original_text
+            result = dict(cached[1])
+            result["original_text"] = text
+            return result
 
     source_language = detect_language(text)
     target_language = "Chinese" if source_language == "English" else "English"
@@ -304,8 +308,9 @@ def get_translation_result(
         "synonyms": dictionary_data.get("synonyms", []),
     }
 
-    _translation_cache[cache_key] = (now, dict(result))
-    if len(_translation_cache) > CACHE_MAX_SIZE:
-        _translation_cache.popitem(last=False)
+    with _cache_lock:
+        _translation_cache[cache_key] = (now, dict(result))
+        if len(_translation_cache) > CACHE_MAX_SIZE:
+            _translation_cache.popitem(last=False)
 
     return result

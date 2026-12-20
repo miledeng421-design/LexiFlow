@@ -6,9 +6,18 @@ export type VocabularyFilter = 'all' | 'unfamiliar' | 'mastered' | 'due'
 
 export type SortOption = 'newest' | 'oldest' | 'word_asc' | 'word_desc' | 'due'
 
-export type ActivePage = 'translate' | 'notebook' | 'review'
+export type ActivePage = 'translate' | 'notebook' | 'review' | 'stats'
 
 export type ReviewQuality = 1 | 3 | 4 | 5
+
+export type ReviewModeType = 'flashcard' | 'quiz' | 'dictation'
+
+export type BatchActionType =
+  | 'delete'
+  | 'mark_mastered'
+  | 'mark_unfamiliar'
+  | 'add_tag'
+  | 'remove_tag'
 
 export interface Vocabulary {
   id: number
@@ -22,6 +31,7 @@ export interface Vocabulary {
   example_translation: string | null
   audio_url: string | null
   notes: string | null
+  tags: string[]
   review_count: number
   lapses: number
   review_interval: number
@@ -41,6 +51,7 @@ export interface VocabularyCreatePayload {
   example_translation?: string | null
   audio_url?: string | null
   notes?: string | null
+  tags?: string[]
 }
 
 export interface VocabularyUpdatePayload {
@@ -53,6 +64,7 @@ export interface VocabularyUpdatePayload {
   example_translation?: string | null
   audio_url?: string | null
   notes?: string | null
+  tags?: string[]
   status?: VocabularyStatus
 }
 
@@ -62,6 +74,36 @@ export interface VocabularyStats {
   mastered: number
   due_for_review: number
   reviewed_count: number
+}
+
+export interface TagCountItem {
+  tag: string
+  count: number
+}
+
+export interface DailyActivityItem {
+  date: string
+  reviews: number
+  correct: number
+}
+
+export interface VocabularyAnalytics {
+  current_streak: number
+  longest_streak: number
+  total_reviews: number
+  today_reviews: number
+  accuracy_rate: number
+  daily_activity: DailyActivityItem[]
+  total_words: number
+  mastered_words: number
+  unfamiliar_words: number
+  due_words: number
+  top_tags: TagCountItem[]
+}
+
+export interface BatchVocabularyResponse {
+  affected: number
+  action: BatchActionType
 }
 
 export interface VocabularyPageResponse {

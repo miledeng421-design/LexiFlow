@@ -1,9 +1,14 @@
 import type {
+  BatchActionType,
+  BatchVocabularyResponse,
   LanguageType,
+  ReviewModeType,
   ReviewQuality,
   SortOption,
+  TagCountItem,
   TranslationResult,
   Vocabulary,
+  VocabularyAnalytics,
   VocabularyCreatePayload,
   VocabularyExistsResponse,
   VocabularyFilter,
@@ -63,17 +68,33 @@ async function requestJson<T>(
 
 export async function checkBackendHealth(signal?: AbortSignal): Promise<{
   connected: boolean
+  dbConnected: boolean
   message: string
 }> {
   try {
-    const data = await requestJson<{ message: string }>(
-      '/',
+    const dbData = await requestJson<{ status: string; database: string }>(
+      '/health/db',
       { signal },
-      'Backend unavailable',
+      'Database unavailable',
     )
-    return { connected: true, message: data.message }
-  } catch {
-    return { connected: false, message: 'Backend offline' }
+    return {
+      connected: true,
+      dbConnected: dbData.database === 'connected',
+      message: 'API & Database connected',
+    }
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 503) {
+      return {
+        connected: true,
+        dbConnected: false,
+        message: error.message,
+      }
+    }
+    return {
+      connected: false,
+      dbConnected: false,
+      message: 'Backend offline',
+    }
   }
 }
 
@@ -134,9 +155,31 @@ export async function fetchVocabularyStats(
   )
 }
 
+export async function fetchVocabularyTags(
+  signal?: AbortSignal,
+): Promise<TagCountItem[]> {
+  return requestJson<TagCountItem[]>(
+    '/vocabulary/tags',
+    { signal },
+    'Unable to load vocabulary tags.',
+  )
+}
+
+export async function fetchVocabularyAnalytics(
+  days = 14,
+  signal?: AbortSignal,
+): Promise<VocabularyAnalytics> {
+  return requestJson<VocabularyAnalytics>(
+    `/vocabulary/analytics?days=${days}`,
+    { signal },
+    'Unable to load learning analytics.',
+  )
+}
+
 export interface FetchVocabularyParams {
   filter: VocabularyFilter
   query: string
+  tag?: string | null
   sort: SortOption
   page: number
   pageSize: number
@@ -146,6 +189,7 @@ export interface FetchVocabularyParams {
 export async function fetchVocabularyPage({
   filter,
   query,
+  tag,
   sort,
   page,
   pageSize,
@@ -161,6 +205,9 @@ export async function fetchVocabularyPage({
   } else if (filter === 'due') {
     params.set('due_only', 'true')
   }
+  if (tag && tag.trim()) {
+    params.set('tag', tag.trim())
+  }
   if (query.trim()) {
     params.set('q', query.trim())
   }
@@ -173,9 +220,14 @@ export async function fetchVocabularyPage({
 
 export async function fetchAllVocabularies(
   signal?: AbortSignal,
+  tag?: string | null,
 ): Promise<Vocabulary[]> {
+  const params = new URLSearchParams({ limit: '200' })
+  if (tag && tag.trim()) {
+    params.set('tag', tag.trim())
+  }
   return requestJson<Vocabulary[]>(
-    '/vocabulary/?limit=200',
+    `/vocabulary/?${params.toString()}`,
     { signal },
     'Unable to load vocabulary list.',
   )
@@ -184,9 +236,14 @@ export async function fetchAllVocabularies(
 export async function fetchDueVocabularies(
   limit = 20,
   signal?: AbortSignal,
+  tag?: string | null,
 ): Promise<Vocabulary[]> {
+  const params = new URLSearchParams({ limit: String(limit) })
+  if (tag && tag.trim()) {
+    params.set('tag', tag.trim())
+  }
   return requestJson<Vocabulary[]>(
-    `/vocabulary/review/due?limit=${limit}`,
+    `/vocabulary/review/due?${params.toString()}`,
     { signal },
     'Unable to load due review words.',
   )
@@ -225,15 +282,36 @@ export async function updateVocabularyStatus(
 export async function reviewVocabulary(
   id: number,
   quality: ReviewQuality,
+  options?: { mode?: ReviewModeType; updateSchedule?: boolean },
 ): Promise<Vocabulary> {
   return requestJson<Vocabulary>(
     `/vocabulary/${id}/review`,
     {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ quality }),
+      body: JSON.stringify({
+        quality,
+        mode: options?.mode ?? 'flashcard',
+        update_schedule: options?.updateSchedule ?? true,
+      }),
     },
     'Failed to record review.',
+  )
+}
+
+export async function batchUpdateVocabularies(
+  ids: number[],
+  action: BatchActionType,
+  tag?: string,
+): Promise<BatchVocabularyResponse> {
+  return requestJson<BatchVocabularyResponse>(
+    '/vocabulary/batch',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ids, action, tag }),
+    },
+    'Batch operation failed.',
   )
 }
 

@@ -3,6 +3,8 @@ import io
 import json
 from typing import Iterable
 
+from app.schemas.vocabulary import storage_to_tags
+
 EXPORT_COLUMNS = [
     "word",
     "translation",
@@ -14,6 +16,7 @@ EXPORT_COLUMNS = [
     "example_translation",
     "audio_url",
     "notes",
+    "tags",
     "review_count",
     "lapses",
     "review_interval",
@@ -67,7 +70,9 @@ def serialize_vocab_to_json(items: Iterable) -> str:
         record = {}
         for col in EXPORT_COLUMNS:
             val = getattr(item, col, None)
-            if hasattr(val, "isoformat"):
+            if col == "tags":
+                val = storage_to_tags(val) if isinstance(val, str) or val is None else val
+            elif hasattr(val, "isoformat"):
                 val = val.isoformat()
             record[col] = val
         records.append(record)
