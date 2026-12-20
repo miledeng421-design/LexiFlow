@@ -1,13 +1,11 @@
-
 from urllib.error import URLError
+
+import pytest
 
 from app.services import translation
 
 
-# ==========================================
-# 1. Language detection tests
-# ==========================================
-
+# 1. Language detection
 def test_detect_chinese_language():
     assert translation.detect_language("你好世界") == "Chinese"
 
@@ -20,10 +18,7 @@ def test_detect_mixed_language_as_chinese():
     assert translation.detect_language("Hello 你好") == "Chinese"
 
 
-# ==========================================
-# 2. English word validation tests
-# ==========================================
-
+# 2. Single English word validation
 def test_single_english_word():
     assert translation.is_single_english_word("resilient") is True
 
@@ -44,330 +39,202 @@ def test_word_with_numbers_is_invalid():
     assert translation.is_single_english_word("word123") is False
 
 
-# ==========================================
-# 3. Translation function tests
-# ==========================================
+# 3. Audio URL normalization
+def test_normalize_protocol_relative_audio_url():
+    assert (
+        translation.normalize_audio_url("//example.com/sound.mp3")
+        == "https://example.com/sound.mp3"
+    )
+    assert translation.normalize_audio_url("") is None
+    assert translation.normalize_audio_url("javascript:alert(1)") is None
 
+
+# 4. Translation function tests
 def test_translate_text_success(monkeypatch):
     def fake_request_json(url):
         return {
             "responseStatus": 200,
-            "responseData": {
-                "translatedText": "Bonjour &amp; Hello"
-            }
+            "responseData": {"translatedText": "Bonjour &amp; Hello"},
         }
 
-    monkeypatch.setattr(
-        translation,
-        "request_json",
-        fake_request_json
-    )
-
-    result = translation.translate_text(
-        "Hello",
-        "English",
-        "Chinese"
-    )
-
-    assert result == "Bonjour & Hello"
+    monkeypatch.setattr(translation, "request_json", fake_request_json)
+    assert translation.translate_text("Hello", "English", "Chinese") == "Bonjour & Hello"
 
 
 def test_translate_text_service_error(monkeypatch):
     def fake_request_json(url):
-        return {
-            "responseStatus": 403,
-            "responseDetails": "Service unavailable"
-        }
+        return {"responseStatus": 500, "responseDetails": "Upstream failure"}
 
-    monkeypatch.setattr(
-        translation,
-        "request_json",
-        fake_request_json
-    )
-
-    try:
-        translation.translate_text(
-            "Hello",
-            "English",
-            "Chinese"
-        )
-        assert False, "Expected ValueError was not raised"
-    except ValueError as error:
-        assert str(error) == "Service unavailable"
+    monkeypatch.setattr(translation, "request_json", fake_request_json)
+    with pytest.raises(translation.TranslationUpstreamError, match="Upstream failure"):
+        translation.translate_text("Hello", "English", "Chinese")
 
 
 def test_translate_text_empty_result(monkeypatch):
     def fake_request_json(url):
-        return {
-            "responseStatus": 200,
-            "responseData": {
-                "translatedText": "   "
-            }
-        }
+        return {"responseStatus": 200, "responseData": {"translatedText": "   "}}
 
-    monkeypatch.setattr(
-        translation,
-        "request_json",
-        fake_request_json
-    )
-
-    try:
-        translation.translate_text(
-            "Hello",
-            "English",
-            "Chinese"
-        )
-        assert False, "Expected ValueError was not raised"
-    except ValueError as error:
-        assert str(error) == "No translation was returned."
+    monkeypatch.setattr(translation, "request_json", fake_request_json)
+    with pytest.raises(translation.TranslationUpstreamError, match="No translation"):
+        translation.translate_text("Hello", "English", "Chinese")
 
 
-def test_translate_text_warning(monkeypatch):
+def test_translate_text_warning_raises_rate_limit(monkeypatch):
     def fake_request_json(url):
         return {
             "responseStatus": 200,
-            "responseData": {
-                "translatedText": "MYMEMORY WARNING: API limit reached"
-            }
+            "responseData": {"translatedText": "MYMEMORY WARNING: API limit reached"},
         }
 
-    monkeypatch.setattr(
-        translation,
-        "request_json",
-        fake_request_json
-    )
-
-    try:
-        translation.translate_text(
-            "Hello",
-            "English",
-            "Chinese"
-        )
-        assert False, "Expected ValueError was not raised"
-    except ValueError as error:
-        assert "MYMEMORY WARNING" in str(error)
+    monkeypatch.setattr(translation, "request_json", fake_request_json)
+    with pytest.raises(translation.TranslationRateLimitError, match="MYMEMORY WARNING"):
+        translation.translate_text("Hello", "English", "Chinese")
 
 
-# ==========================================
-# 4. Dictionary lookup tests
-# ==========================================
+# 5. Dictionary lookup tests
+def test_lookup_english_word_pairs_pos_with_example(monkeypatch):
+    captured_urls = []
 
-def test_lookup_english_word_success(monkeypatch):
     def fake_request_json(url):
+        captured_urls.append(url)
         return [
             {
-                "phonetic": "/rɪˈzɪliənt/",
-                "phonetics": [
-                    {
-                        "text": "/rɪˈzɪliənt/",
-                        "audio": "https://example.com/audio.mp3"
-                    }
-                ],
+                "phonetic": "/rʌn/",
+                "phonetics": [{"text": "/rʌn/", "audio": "//example.com/run.mp3"}],
                 "meanings": [
                     {
-                        "partOfSpeech": "adjective",
+                        "partOfSpeech": "noun",
+                        "definitions": [{"definition": "An act of running."}],
+                        "synonyms": ["sprint", "jog"],
+                    },
+                    {
+                        "partOfSpeech": "verb",
                         "definitions": [
                             {
-                                "definition": "Able to recover quickly.",
-                                "example": "She is resilient."
+                                "definition": "Move at a speed faster than a walk.",
+                                "example": "She runs every morning.",
                             }
-                        ]
-                    }
-                ]
+                        ],
+                        "synonyms": ["dash"],
+                    },
+                ],
             }
         ]
 
-    monkeypatch.setattr(
-        translation,
-        "request_json",
-        fake_request_json
-    )
+    monkeypatch.setattr(translation, "request_json", fake_request_json)
+    result = translation.lookup_english_word("Don't")
 
-    result = translation.lookup_english_word("resilient")
-
-    assert result["phonetic"] == "/rɪˈzɪliənt/"
-    assert result["part_of_speech"] == "adjective"
-    assert result["example"] == "She is resilient."
-    assert result["audio_url"] == "https://example.com/audio.mp3"
+    assert "don%27t" in captured_urls[0]
+    assert result["part_of_speech"] == "verb"
+    assert result["example"] == "She runs every morning."
+    assert result["audio_url"] == "https://example.com/run.mp3"
+    assert len(result["definitions"]) == 2
+    assert "sprint" in result["synonyms"]
 
 
 def test_lookup_english_word_unavailable(monkeypatch):
     def fake_request_json(url):
         raise URLError("Dictionary service unavailable")
 
-    monkeypatch.setattr(
-        translation,
-        "request_json",
-        fake_request_json
-    )
-
-    result = translation.lookup_english_word("unknownword")
-
-    assert result == {}
+    monkeypatch.setattr(translation, "request_json", fake_request_json)
+    assert translation.lookup_english_word("unknownword") == {}
 
 
-def test_lookup_english_word_invalid_response(monkeypatch):
-    def fake_request_json(url):
-        return []
-
-    monkeypatch.setattr(
-        translation,
-        "request_json",
-        fake_request_json
-    )
-
-    result = translation.lookup_english_word("unknownword")
-
-    assert result == {}
-
-
-# ==========================================
-# 5. Main translation process tests
-# ==========================================
-
+# 6. Full pipeline tests
 def test_get_translation_result_english(monkeypatch):
     def fake_translate_text(text, source, target):
-        if text == "resilient":
-            return "有韧性的"
+        return "有韧性的" if text == "resilient" else "她很坚韧。"
 
-        if text == "She is resilient.":
-            return "她很坚韧。"
-
-        return ""
-
-    def fake_lookup_english_word(word):
+    def fake_lookup(word):
         return {
             "phonetic": "/rɪˈzɪliənt/",
             "part_of_speech": "adjective",
             "example": "She is resilient.",
-            "audio_url": "https://example.com/audio.mp3"
+            "audio_url": "https://example.com/audio.mp3",
+            "definitions": ["Able to recover quickly."],
+            "synonyms": ["tough"],
         }
 
-    monkeypatch.setattr(
-        translation,
-        "translate_text",
-        fake_translate_text
-    )
-
-    monkeypatch.setattr(
-        translation,
-        "lookup_english_word",
-        fake_lookup_english_word
-    )
+    monkeypatch.setattr(translation, "translate_text", fake_translate_text)
+    monkeypatch.setattr(translation, "lookup_english_word", fake_lookup)
 
     result = translation.get_translation_result("resilient")
 
     assert result["source_language"] == "English"
-    assert result["original_text"] == "resilient"
     assert result["english_word"] == "resilient"
-    assert result["translation"] == "有韧性的"
-    assert result["chinese_translation"] == "有韧性的"
-    assert result["part_of_speech"] == "adjective"
+    assert result["suggested_word"] == "resilient"
+    assert result["suggested_translation"] == "有韧性的"
+    assert result["can_save"] is True
+    assert result["is_single_word"] is True
     assert result["example_translation"] == "她很坚韧。"
 
 
-def test_get_translation_result_chinese(monkeypatch):
-    lookup_called = False
-
-    def fake_translate_text(text, source, target):
-        return "apple"
-
-    def fake_lookup_english_word(word):
-        nonlocal lookup_called
-        lookup_called = True
-
-        return {
-            "phonetic": "/ˈæp.əl/",
-            "part_of_speech": "noun",
-            "example": None,
-            "audio_url": None
-        }
-
-    monkeypatch.setattr(
-        translation,
-        "translate_text",
-        fake_translate_text
-    )
-
+def test_get_translation_result_chinese_maps_suggested_fields(monkeypatch):
+    monkeypatch.setattr(translation, "translate_text", lambda text, s, t: "apple")
     monkeypatch.setattr(
         translation,
         "lookup_english_word",
-        fake_lookup_english_word
+        lambda word: {
+            "phonetic": "/ˈæp.əl/",
+            "part_of_speech": "noun",
+            "example": None,
+            "audio_url": None,
+            "definitions": ["A round fruit."],
+            "synonyms": [],
+        },
     )
 
     result = translation.get_translation_result("苹果")
 
     assert result["source_language"] == "Chinese"
-    assert result["original_text"] == "苹果"
     assert result["english_word"] == "apple"
-    assert result["translation"] == "apple"
+    assert result["suggested_word"] == "apple"
+    assert result["suggested_translation"] == "苹果"
     assert result["chinese_translation"] == "苹果"
-    assert lookup_called is True
 
 
-def test_get_translation_result_phrase_skips_dictionary(monkeypatch):
-    def fake_translate_text(text, source, target):
-        return "早上好"
-
-    def fake_lookup_english_word(word):
-        raise AssertionError("Dictionary lookup should not happen")
-
-    monkeypatch.setattr(
-        translation,
-        "translate_text",
-        fake_translate_text
-    )
-
+def test_get_translation_result_phrase_can_save(monkeypatch):
+    monkeypatch.setattr(translation, "translate_text", lambda text, s, t: "早上好")
     monkeypatch.setattr(
         translation,
         "lookup_english_word",
-        fake_lookup_english_word
+        lambda word: (_ for _ in ()).throw(AssertionError("Should skip dictionary")),
     )
 
     result = translation.get_translation_result("good morning")
 
     assert result["english_word"] is None
-    assert result["translation"] == "早上好"
-    assert result["phonetic"] is None
+    assert result["is_single_word"] is False
+    assert result["can_save"] is True
+    assert result["suggested_word"] == "good morning"
+    assert result["suggested_translation"] == "早上好"
 
 
-def test_get_translation_result_example_translation_failure(monkeypatch):
-    def fake_translate_text(text, source, target):
-        if text == "resilient":
-            return "有韧性的"
+def test_get_translation_result_uses_cache(monkeypatch):
+    calls = 0
 
-        raise ValueError("Example translation failed")
+    def fake_translate(text, source, target):
+        nonlocal calls
+        calls += 1
+        return "你好"
 
-    def fake_lookup_english_word(word):
-        return {
-            "phonetic": "/rɪˈzɪliənt/",
-            "part_of_speech": "adjective",
-            "example": "She is resilient.",
-            "audio_url": None
-        }
+    monkeypatch.setattr(translation, "translate_text", fake_translate)
+    monkeypatch.setattr(translation, "lookup_english_word", lambda word: {})
 
-    monkeypatch.setattr(
-        translation,
-        "translate_text",
-        fake_translate_text
-    )
+    first = translation.get_translation_result("hello")
+    second = translation.get_translation_result("Hello")
 
-    monkeypatch.setattr(
-        translation,
-        "lookup_english_word",
-        fake_lookup_english_word
-    )
+    assert calls == 1
+    assert first["original_text"] == "hello"
+    assert second["original_text"] == "Hello"
 
-    result = translation.get_translation_result("resilient")
 
-    assert result["translation"] == "有韧性的"
-    assert result["example"] == "She is resilient."
-    assert result["example_translation"] is None
+def test_get_translation_result_utf8_byte_limit():
+    # 151 Chinese chars = 453 UTF-8 bytes > 450 bytes
+    with pytest.raises(ValueError, match="450 UTF-8 bytes"):
+        translation.get_translation_result("你" * 151)
 
 
 def test_get_translation_result_whitespace():
-    try:
+    with pytest.raises(ValueError, match="Please enter some text."):
         translation.get_translation_result("   ")
-        assert False, "Expected ValueError was not raised"
-    except ValueError as error:
-        assert str(error) == "Please enter some text."

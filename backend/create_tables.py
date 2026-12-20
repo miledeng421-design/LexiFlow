@@ -1,8 +1,7 @@
+from app.database import Base, get_engine
+from app.models.vocabulary import Vocabulary  # noqa: F401
 
-from app.database import engine, Base
-from app.models.vocabulary import Vocabulary
-
-# Create all database tables
+engine = get_engine()
 Base.metadata.create_all(bind=engine)
 
 print("Database tables created successfully!")

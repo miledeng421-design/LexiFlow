@@ -1,184 +1,155 @@
-
-def create_word(client, word="resilient"):
-    """Helper function to create a vocabulary word."""
-    response = client.post(
-        "/vocabulary/",
-        json={
-            "word": word,
-            "translation": "有韧性的",
-            "language": "English",
-            "part_of_speech": "adjective",
-            "example": "She is resilient."
-        }
-    )
-    return response
-
-
-def test_create_vocabulary(client):
-    """Test creating a new vocabulary word."""
-    response = create_word(client)
-
-    assert response.status_code == 201
-    assert response.json()["word"] == "resilient"
-    assert response.json()["translation"] == "有韧性的"
-    assert response.json()["status"] == "unfamiliar"
-
-
-def test_create_duplicate_vocabulary(client):
-    """Test preventing duplicate vocabulary."""
-    first_response = create_word(client, "apple")
-    second_response = create_word(client, "apple")
-
-    assert first_response.status_code == 201
-    assert second_response.status_code == 409
-
-
-def test_get_vocabularies(client):
-    """Test retrieving all vocabulary words."""
-    create_word(client, "apple")
-    create_word(client, "banana")
-
-    response = client.get("/vocabulary/")
-
-    assert response.status_code == 200
-    assert len(response.json()) == 2
-
-
-def test_filter_vocabularies_by_status(client):
-    """Test filtering vocabulary by learning status."""
-    create_response = create_word(client, "apple")
-    word_id = create_response.json()["id"]
-
-    client.patch(
-        f"/vocabulary/{word_id}/status",
-        json={"status": "mastered"}
-    )
-
-    response = client.get("/vocabulary/?status=mastered")
-
-    assert response.status_code == 200
-    assert len(response.json()) == 1
-    assert response.json()[0]["word"] == "apple"
-
-
-def test_update_vocabulary_status(client):
-    """Test updating vocabulary learning status."""
-    create_response = create_word(client, "banana")
-    word_id = create_response.json()["id"]
-
-    response = client.patch(
-        f"/vocabulary/{word_id}/status",
-        json={"status": "mastered"}
-    )
-
-    assert response.status_code == 200
-    assert response.json()["status"] == "mastered"
-
-
-def test_delete_vocabulary(client):
-    """Test deleting a vocabulary word."""
-    create_response = create_word(client, "apple")
-    word_id = create_response.json()["id"]
-
-    response = client.delete(f"/vocabulary/{word_id}")
-
-    assert response.status_code == 200
-
-    get_response = client.get("/vocabulary/")
-
-    assert get_response.status_code == 200
-    assert len(get_response.json()) == 0
-
-
-def test_vocabulary_stats(client):
-    """Test vocabulary statistics."""
-    create_response = create_word(client, "apple")
-    word_id = create_response.json()["id"]
-
-    create_word(client, "banana")
-
-    client.patch(
-        f"/vocabulary/{word_id}/status",
-        json={"status": "mastered"}
-    )
-
-    response = client.get("/vocabulary/stats")
-
-    assert response.status_code == 200
-    assert response.json() == {
-        "total": 2,
-        "unfamiliar": 1,
-        "mastered": 1
+def create_word(client, word="resilient", translation="有韧性的", **extra):
+    payload = {
+        "word": word,
+        "translation": translation,
+        "language": "English",
+        "part_of_speech": "adjective",
+        "phonetic": "/rɪˈzɪliənt/",
+        "example": "She is resilient.",
+        "example_translation": "她很坚韧。",
+        "audio_url": "https://example.com/resilient.mp3",
     }
-
-def test_delete_nonexistent_vocabulary(client):
-    """Test deleting a vocabulary word that does not exist."""
-    response = client.delete("/vocabulary/9999")
-
-    assert response.status_code == 200
-    assert response.json()["message"] == "Vocabulary word not found"
+    payload.update(extra)
+    return client.post("/vocabulary/", json=payload)
 
 
-def test_update_nonexistent_vocabulary(client):
-    """Test updating a vocabulary word that does not exist."""
-    response = client.patch(
-        "/vocabulary/9999/status",
-        json={"status": "mastered"}
+def test_create_vocabulary_strips_whitespace_and_persists_rich_fields(client):
+    response = create_word(client, word="  resilient  ", notes="IELTS word")
+    assert response.status_code == 201
+    data = response.json()
+    assert data["word"] == "resilient"
+    assert data["phonetic"] == "/rɪˈzɪliənt/"
+    assert data["example_translation"] == "她很坚韧。"
+    assert data["audio_url"] == "https://example.com/resilient.mp3"
+    assert data["notes"] == "IELTS word"
+    assert data["status"] == "unfamiliar"
+    assert data["review_count"] == 0
+
+
+def test_create_duplicate_case_insensitive_and_trimmed(client):
+    assert create_word(client, "Apple").status_code == 201
+    assert create_word(client, "  apple  ").status_code == 409
+
+
+def test_same_word_different_languages(client):
+    assert create_word(client, "Apple", "苹果", language="English").status_code == 201
+    assert create_word(client, "Apple", "Apple", language="Chinese").status_code == 201
+
+
+def test_create_invalid_audio_url_rejected(client):
+    response = create_word(client, "safe", audio_url="javascript:alert(1)")
+    assert response.status_code == 422
+
+
+def test_create_overlong_word_rejected_with_422(client):
+    response = create_word(client, word="a" * 101)
+    assert response.status_code == 422
+
+
+def test_exists_endpoint(client):
+    created = create_word(client, "ubiquitous", "无处不在的").json()
+    hit = client.get("/vocabulary/exists?word=UBIQUITOUS&language=English")
+    assert hit.status_code == 200
+    assert hit.json() == {"exists": True, "id": created["id"], "status": "unfamiliar"}
+
+    miss = client.get("/vocabulary/exists?word=missing&language=English")
+    assert miss.status_code == 200
+    assert miss.json() == {"exists": False, "id": None, "status": None}
+
+
+def test_search_sort_and_pagination(client):
+    create_word(client, "zebra", "斑马")
+    create_word(client, "apple", "苹果")
+    create_word(client, "banana", "香蕉", notes="yellow fruit")
+
+    search = client.get("/vocabulary/?q=yellow")
+    assert search.status_code == 200
+    assert [w["word"] for w in search.json()] == ["banana"]
+
+    page1 = client.get("/vocabulary/paginated?sort=word_asc&page=1&page_size=2")
+    assert page1.status_code == 200
+    body = page1.json()
+    assert body["total"] == 3
+    assert body["total_pages"] == 2
+    assert [w["word"] for w in body["items"]] == ["apple", "banana"]
+
+
+def test_update_vocabulary_fields_and_conflict(client):
+    w1 = create_word(client, "alpha", "阿尔法").json()
+    create_word(client, "beta", "贝塔")
+
+    updated = client.patch(
+        f"/vocabulary/{w1['id']}",
+        json={"translation": "第一", "notes": "updated note"},
     )
+    assert updated.status_code == 200
+    assert updated.json()["translation"] == "第一"
+    assert updated.json()["notes"] == "updated note"
 
+    conflict = client.patch(f"/vocabulary/{w1['id']}", json={"word": "BETA"})
+    assert conflict.status_code == 409
+
+
+def test_review_sm2_endpoint_and_stats(client):
+    w = create_word(client, "ephemeral", "短暂的").json()
+
+    due_before = client.get("/vocabulary/review/due")
+    assert due_before.status_code == 200
+    assert len(due_before.json()) == 1
+
+    r1 = client.post(f"/vocabulary/{w['id']}/review", json={"quality": 4})
+    assert r1.status_code == 200
+    assert r1.json()["review_count"] == 1
+    assert r1.json()["review_interval"] == 1
+
+    stats = client.get("/vocabulary/stats").json()
+    assert stats["total"] == 1
+    assert stats["reviewed_count"] == 1
+    assert stats["due_for_review"] == 0
+
+
+def test_delete_nonexistent_returns_404(client):
+    response = client.delete("/vocabulary/9999")
     assert response.status_code == 404
     assert response.json()["detail"] == "Vocabulary word not found"
 
 
-def test_update_with_invalid_status(client):
-    """Test rejecting an invalid vocabulary status."""
-    create_response = create_word(client, "apple")
-    word_id = create_response.json()["id"]
+def test_delete_vocabulary(client):
+    created = create_word(client, "apple", "苹果").json()
+    response = client.delete(f"/vocabulary/{created['id']}")
+    assert response.status_code == 200
+    assert client.get(f"/vocabulary/{created['id']}").status_code == 404
 
-    response = client.patch(
-        f"/vocabulary/{word_id}/status",
-        json={"status": "learning"}
+
+def test_export_and_import_csv_and_json(client):
+    create_word(client, "clarity", "清晰")
+    create_word(client, "harmony", "和谐")
+
+    csv_resp = client.get("/vocabulary/export?format=csv")
+    assert csv_resp.status_code == 200
+    assert "text/csv" in csv_resp.headers["content-type"]
+    csv_text = csv_resp.text
+
+    # Re-importing same CSV should skip both duplicates
+    imp_dup = client.post(
+        "/vocabulary/import",
+        json={"format": "csv", "csv_content": csv_text},
     )
+    assert imp_dup.status_code == 200
+    assert imp_dup.json()["imported"] == 0
+    assert imp_dup.json()["skipped"] == 2
 
-    assert response.status_code == 422
-
-
-def test_filter_with_invalid_status(client):
-    """Test rejecting an invalid status filter."""
-    response = client.get("/vocabulary/?status=learning")
-
-    assert response.status_code == 400
-    assert "Invalid status" in response.json()["detail"]
-
-
-def test_duplicate_vocabulary_case_insensitive(client):
-    """Test duplicate detection regardless of letter case."""
-    first_response = create_word(client, "Apple")
-    second_response = create_word(client, "apple")
-
-    assert first_response.status_code == 201
-    assert second_response.status_code == 409
-
-
-def test_same_word_different_languages(client):
-    """Test allowing the same word in different languages."""
-    first_response = client.post(
-        "/vocabulary/",
+    # Import new JSON items
+    imp_json = client.post(
+        "/vocabulary/import",
         json={
-            "word": "Apple",
-            "translation": "苹果",
-            "language": "English"
-        }
+            "format": "json",
+            "items": [
+                {"word": "serendipity", "translation": "意外发现", "language": "English"},
+                {"word": "", "translation": "invalid", "language": "English"},
+            ],
+        },
     )
-
-    second_response = client.post(
-        "/vocabulary/",
-        json={
-            "word": "Apple",
-            "translation": "Apple",
-            "language": "Chinese"
-        }
-    )
-
-    assert first_response.status_code == 201
-    assert second_response.status_code == 201
+    assert imp_json.status_code == 200
+    assert imp_json.json()["imported"] == 1
+    assert len(imp_json.json()["errors"]) == 1

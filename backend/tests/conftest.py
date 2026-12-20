@@ -1,4 +1,4 @@
-
+import os
 import sys
 from pathlib import Path
 
@@ -6,48 +6,51 @@ from pathlib import Path
 BACKEND_DIR = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(BACKEND_DIR))
 
-import pytest
+# Guarantee tests never depend on a local .env or PostgreSQL instance
+os.environ.setdefault("DATABASE_URL", "sqlite://")
 
+import pytest
+from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
-from fastapi.testclient import TestClient
-
+from app.database import Base, get_db
 from app.main import app
-from app.database import Base
-from app.api.vocabulary import get_db
+from app.services.translation import clear_translation_cache
+
+
+@pytest.fixture(autouse=True)
+def reset_translation_cache():
+    clear_translation_cache()
+    yield
+    clear_translation_cache()
 
 
 @pytest.fixture
 def test_db():
-    # Create an independent in-memory SQLite database
     test_engine = create_engine(
         "sqlite://",
         connect_args={"check_same_thread": False},
-        poolclass=StaticPool
+        poolclass=StaticPool,
     )
 
-    # Create database tables
     Base.metadata.create_all(bind=test_engine)
 
-    # Create a separate database session
     TestingSessionLocal = sessionmaker(
         autocommit=False,
         autoflush=False,
-        bind=test_engine
+        bind=test_engine,
     )
 
     yield TestingSessionLocal
 
-    # Close and remove the test database
     Base.metadata.drop_all(bind=test_engine)
     test_engine.dispose()
 
 
 @pytest.fixture
 def client(test_db):
-    # Override the production database dependency
     def override_get_db():
         db = test_db()
         try:
@@ -60,5 +63,4 @@ def client(test_db):
     with TestClient(app) as test_client:
         yield test_client
 
-    # Restore the original dependency
     app.dependency_overrides.clear()

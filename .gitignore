@@ -1,8 +1,13 @@
-
 # Environment variables and secrets
 .env
 .env.*
 !.env.example
+frontend/.env
+frontend/.env.*
+!frontend/.env.example
+backend/.env
+backend/.env.*
+!backend/.env.example
 
 # Python virtual environment
 venv/
@@ -12,9 +17,11 @@ __pycache__/
 .pytest_cache/
 .mypy_cache/
 
-# Frontend dependencies
+# Frontend dependencies and build
 node_modules/
 dist/
+dist-ssr/
+*.tsbuildinfo
 
 # IDE and editor
 .vscode/
@@ -24,9 +31,7 @@ dist/
 .DS_Store
 Thumbs.db
 
-# Logs
+# Logs and coverage
 *.log
-
-# Python coverage
 .coverage
 htmlcov/
